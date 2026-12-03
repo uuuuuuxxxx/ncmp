@@ -21,14 +21,14 @@ class Signer:
         self.logger = logger
         self.config = config
         self.sign_url = "https://interface.music.163.com/weapi/music/partner/work/evaluate"
-        
+
         # 加密相关常量
         self.random_str = self._generate_random_string(16)
         self.pub_key = "010001"
         self.modulus = "00e0b509f6259df8642dbc35662901477df22677ec152b5ff68ace615bb7b725152b3ab17a876aea8a5aa76d2e417629ec4ee341f56135fccf695280104e0312ecbda92557c93870114af6c9d05c4f7f0c3685b7a46bee255932575cce10b424d813cfe4875d3e82047b97ddef52741d546b8e289dc6935b3ece0462db0a22b8e7"
         self.iv = "0102030405060708"
         self.aes_key = "0CoJUm6Qyw8W8jud"
-        
+
         self.name_pattern = re.compile('.*[a-zA-Z].*')
 
     def _generate_random_string(self, length: int) -> str:
@@ -65,10 +65,10 @@ class Signer:
         """根据作品信息获取评分和标签"""
         # 获取评分策略，默认为4（3-4分）
         score_strategy = int(self.config.get("score", 3))
-        
+
         # 检查名称中是否包含英文
         has_english = bool(self.name_pattern.match(work["name"] + work["authorName"]))
-        
+
         # 根据策略和名称决定评分
         if score_strategy == 1:  # 1-2分策略
             score = "2" if has_english else "1"
@@ -78,7 +78,7 @@ class Signer:
             score = "4" if has_english else "3"
         else:  # 固定4分
             score = "4"
-            
+
         return score, f"{score}-A-1"
 
     def sign(self, work: dict, is_extra: bool = False) -> None:
@@ -91,7 +91,7 @@ class Signer:
 
             csrf = str(self.session.cookies["__csrf"])
             score, tag = self._get_score_and_tag(work)
-            
+
             data = {
                 "taskId": self.task_id,
                 "workId": work['id'],
@@ -102,26 +102,28 @@ class Signer:
                 "syncYunCircle": "true",
                 "csrf_token": csrf
             }
-            
+
             # 额外任务需要添加标记
             if is_extra:
                 data["extraResource"] = "true"
-            
+
             params = {
                 "params": self._get_params(data),
                 "encSecKey": self._get_enc_sec_key()
             }
-            
-            self.logger.debug(f"评分请求数据: {data}")
-            
+
+            self.logger.debug(f"评分请求: taskId={self.task_id}, workId={work['id']}, extra={is_extra}")
+
             response = self.session.post(
                 url=f'{self.sign_url}?csrf_token={csrf}',
                 data=params
             ).json()
-            
+
             self.logger.debug(f"评分响应数据: {response}")
-            
+
             if response["code"] == 200:
+                if not response.get("data", {}).get("evaluateRes"):
+                    raise RuntimeError("服务端未确认评分成功")
                 self.logger.info(f'{work["name"]}「{work["authorName"]}」评分完成：{score}分')
             else:
                 error_msg = response.get('message') or response.get('msg', '未知错误')
@@ -131,10 +133,10 @@ class Signer:
                     time.sleep(retry_delay)
                     self.sign(work, is_extra)
                 elif response["code"] == 405 and "资源状态异常" in error_msg:
-                    self.logger.warning(f'歌曲「{work["name"]}」资源状态异常，跳过')
+                    raise RuntimeError(f'歌曲「{work["name"]}」资源状态异常')
                 else:
                     raise RuntimeError(f"评分失败: {error_msg} (响应码: {response.get('code')})")
-                
+
         except Exception as e:
             self.logger.error(f'歌曲「{work["name"]}」评分异常：{str(e)}')
-            raise RuntimeError(f"评分过程出错: {str(e)}") 
+            raise RuntimeError(f"评分过程出错: {str(e)}")
